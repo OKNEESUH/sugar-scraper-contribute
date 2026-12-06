@@ -9,6 +9,30 @@ $ErrorActionPreference = "Stop"
 $logPath = Join-Path $AppDir "setup.log"
 try { Start-Transcript -Path $logPath -Force | Out-Null } catch { }
 
+function Find-ExistingPython {
+    $candidates = New-Object System.Collections.Generic.List[string]
+    try {
+        $fromLauncher = (& py -3.12 -c "import sys; print(sys.executable)" 2>$null | Out-String).Trim()
+        if ($fromLauncher) { $candidates.Add($fromLauncher) }
+    } catch { }
+    foreach ($key in @(
+        "HKCU:\Software\Python\PythonCore\3.12\InstallPath",
+        "HKLM:\Software\Python\PythonCore\3.12\InstallPath",
+        "HKLM:\Software\WOW6432Node\Python\PythonCore\3.12\InstallPath"
+    )) {
+        try {
+            if (Test-Path $key) {
+                $installPath = (Get-ItemProperty -Path $key -Name "(default)" -ErrorAction Stop)."(default)"
+                if ($installPath) { $candidates.Add((Join-Path $installPath "python.exe")) }
+            }
+        } catch { }
+    }
+    foreach ($candidate in $candidates) {
+        if ($candidate -and (Test-Path $candidate)) { return $candidate }
+    }
+    return $null
+}
+
 try {
     $appSource = Join-Path $AppDir "app"
     $venv = Join-Path $AppDir "venv"
@@ -56,11 +80,25 @@ try {
         }
 
         $pythonInstaller = Join-Path $cacheDir "python-$pythonVersion-amd64.exe"
-        $pythonUrl = "https://www.python.org/ftp/python/$pythonVersion/python-$pythonVersion-amd64.exe"
+        $pythonUrls = @(
+            "https://www.python.org/ftp/python/$pythonVersion/python-$pythonVersion-amd64.exe",
+            "https://registry.npmmirror.com/-/binary/python/$pythonVersion/python-$pythonVersion-amd64.exe"
+        )
         New-Item -ItemType Directory -Force -Path $cacheDir | Out-Null
 
-        Write-Host "Downloading Python $pythonVersion from $pythonUrl"
-        Invoke-WebRequest -Uri $pythonUrl -OutFile $pythonInstaller -UseBasicParsing
+        foreach ($pythonUrl in $pythonUrls) {
+            Write-Host "Downloading Python $pythonVersion from $pythonUrl"
+            try {
+                Invoke-WebRequest -Uri $pythonUrl -OutFile $pythonInstaller -UseBasicParsing -TimeoutSec 600
+                if ((Get-Item $pythonInstaller).Length -gt 20MB) { break }
+                Write-Host "  ...the download looked too small, trying the next mirror"
+            } catch {
+                Write-Host "  ...that mirror failed: $($_.Exception.Message)"
+            }
+        }
+        if (-not (Test-Path $pythonInstaller) -or (Get-Item $pythonInstaller).Length -le 20MB) {
+            throw "Could not download the Python $pythonVersion installer. Reconnect to the internet and run the installer again."
+        }
 
         Write-Host "Installing Python $pythonVersion to $pythonDir"
         $installArgs = "/quiet InstallAllUsers=0 TargetDir=`"$pythonDir`" Include_pip=1 Include_tcltk=1 Include_launcher=0 InstallLauncherAllUsers=0 PrependPath=0 AppendPath=0 Shortcuts=0 AssociateFiles=0 Include_test=0 Include_doc=0"
@@ -69,6 +107,17 @@ try {
             throw "Python installer failed with exit code $($process.ExitCode)"
         }
 
+        if (-not (Test-Path $python)) {
+            # Windows silently skips the install when this exact Python version is
+            # already registered, so reuse the copy that is already on the machine.
+            $existing = Find-ExistingPython
+            if ($existing) {
+                $existingDir = Split-Path -Parent $existing
+                Write-Host "Python $pythonVersion is already installed at $existingDir; copying it here."
+                New-Item -ItemType Directory -Force -Path $pythonDir | Out-Null
+                & robocopy $existingDir $pythonDir /E /NFL /NDL /NJH /NJS /NP /R:1 /W:1 | Out-Null
+            }
+        }
         if (-not (Test-Path $python)) { throw "Python was not installed at $pythonDir" }
 
         & $python -m venv $venv

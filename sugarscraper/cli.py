@@ -7,7 +7,7 @@ import re
 import sys
 from pathlib import Path
 
-from . import browser, collect, download as downloader, firefox, remote, store
+from . import (browser, collect, download as downloader, firefox, history, remote, store)
 
 DEFAULT_USERNAME = "angelina.zhq"
 BROWSERS = ("firefox", "chromium")
@@ -18,6 +18,11 @@ def add_scrape_options(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--browser", choices=BROWSERS, default="firefox")
     parser.add_argument("--headless", action="store_true", help="Run the browser without a window")
     parser.add_argument("--max-scrolls", type=int, default=600)
+    parser.add_argument(
+        "--posts",
+        action="store_true",
+        help="Also collect regular posts (photo posts and carousels), not only reels",
+    )
     parser.add_argument("--debug", action="store_true", help="Print API/DOM harvesting details")
 
 
@@ -86,7 +91,41 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Download only the audio (mp3) into the account's audio folder",
     )
+    fetch.add_argument(
+        "--images",
+        action="store_true",
+        help="Download only photos (every carousel slide) into the account's images folder",
+    )
+    fetch.add_argument(
+        "--video",
+        action="store_true",
+        help="Download only the video (mp4) into the account's video folder",
+    )
+    fetch.add_argument(
+        "--both",
+        action="store_true",
+        help="Download both: the video of each reel and the photos of each post, in one run",
+    )
+    fetch.add_argument(
+        "--force",
+        action="store_true",
+        help="Skip the \"already downloaded\" question and download anyway",
+    )
     fetch.set_defaults(func=cmd_download)
+
+    remembered = sub.add_parser(
+        "history", help="Show what has already been downloaded"
+    )
+    remembered.add_argument(
+        "-u", "--username", default=None, help="Account to show (default: last used)"
+    )
+    remembered.add_argument(
+        "--forget", default=None, metavar="SHORTCODE", help="Forget one item"
+    )
+    remembered.add_argument(
+        "--clear", action="store_true", help="Forget everything for this account"
+    )
+    remembered.set_defaults(func=cmd_history)
 
     return parser
 
@@ -102,20 +141,32 @@ def cmd_login(args: argparse.Namespace) -> None:
 
 
 def cmd_scrape(args: argparse.Namespace) -> None:
-    scrape_and_save(args, limit=None, stop_on_known=False)
+    scrape_and_save(
+        args, limit=None, stop_on_known=False, include_posts=getattr(args, "posts", False)
+    )
 
 
 def cmd_sync(args: argparse.Namespace) -> None:
     if not ensure_login(args.browser):
         sys.exit(1)
-    scrape_and_save(args, limit=args.count, stop_on_known=True)
+    scrape_and_save(
+        args,
+        limit=args.count,
+        stop_on_known=not getattr(args, "posts", False),
+        include_posts=getattr(args, "posts", False),
+    )
 
 
 def cmd_run(args: argparse.Namespace) -> None:
     if not ensure_login(args.browser):
         sys.exit(1)
 
-    reels = scrape_and_save(args, limit=args.count, stop_on_known=True)
+    reels = scrape_and_save(
+        args,
+        limit=args.count,
+        stop_on_known=not getattr(args, "posts", False),
+        include_posts=getattr(args, "posts", False),
+    )
     pulled_urls = list(getattr(args, "pulled_urls", None) or [])
     urls = [reel.url for reel in reels] + pulled_urls
     if not urls:
@@ -180,16 +231,20 @@ def scrape_and_save(
     *,
     limit: int | None,
     stop_on_known: bool,
+    include_posts: bool = False,
+    only_new: bool | None = None,
 ) -> list[collect.Reel]:
+    if only_new is None:
+        only_new = stop_on_known
     browser.ensure_dirs()
     payload = store.load(args.username)
     pulled_urls: list[str] = []
-    if stop_on_known:
+    if only_new:
         pulled_urls = _pull_shared(args.username, payload)
         if pulled_urls:
             payload = store.load(args.username)
     setattr(args, "pulled_urls", pulled_urls)
-    known = store.shortcodes(payload) if stop_on_known else set()
+    known = store.shortcodes(payload) if only_new else set()
     label = "new" if stop_on_known else "all"
     with browser.browser_context(
         headless=args.headless,
@@ -203,7 +258,11 @@ def scrape_and_save(
                 "Not logged in. Log in to Instagram in Firefox and rerun, "
                 "or run `sugar login --force`."
             )
-        print(f"Collecting {label} reel(s) for @{args.username} ... (this can take a few minutes)")
+        kind_note = "reels and posts" if include_posts else "reel(s)"
+        print(
+            f"Collecting {label} {kind_note} for @{args.username} ... "
+            "(this can take a few minutes)"
+        )
         reels = collect.collect_reels(
             ctx,
             args.username,
@@ -211,35 +270,39 @@ def scrape_and_save(
             limit=limit,
             known=known,
             stop_on_known=stop_on_known,
+            include_posts=include_posts,
             debug=args.debug,
         )
+        if only_new and known and not stop_on_known:
+            reels = [reel for reel in reels if reel.shortcode not in known]
 
     if not reels:
-        if stop_on_known:
-            print("\nNo new reels found.")
+        if only_new:
+            print("\nNothing new found.")
             return []
         sys.exit(
-            "No reels found. The account may have none, or Instagram changed its markup. "
+            "Nothing found. The account may have none, or Instagram changed its markup. "
             "Try the browser snippet in browser-snippet.js as a fallback."
         )
 
-    paths = store.save(reels, args.username, merge=stop_on_known)
+    paths = store.save(reels, args.username, merge=only_new)
     _publish_shared(args.username)
     dated = sum(1 for reel in reels if reel.taken_at is not None)
     estimated = sum(1 for reel in reels if reel.estimated)
-    print(f"\nScraped {len(reels)} {'new ' if stop_on_known else ''}reel(s)")
+    noun = "link(s)" if include_posts else "reel(s)"
+    print(f"\nScraped {len(reels)} {'new ' if only_new else ''}{noun}")
     if estimated:
         print(
-            f"Dates resolved for {dated}/{len(reels)} reels "
+            f"Dates resolved for {dated}/{len(reels)} {noun} "
             f"({estimated} estimated from shortcodes, shown with ~)."
         )
     else:
-        print(f"Dates resolved for {dated}/{len(reels)} reels.")
-    if stop_on_known:
+        print(f"Dates resolved for {dated}/{len(reels)} {noun}.")
+    if only_new:
         saved = store.load(args.username)
         if saved:
             total = saved.get("count", len(saved.get("reels", [])))
-            print(f"Archive now has {total} reels.")
+            print(f"Archive now has {total} link(s).")
     for path in paths:
         print(f"  {path}")
     print("\nNewest 5:")
@@ -293,6 +356,18 @@ def cmd_list(args: argparse.Namespace) -> None:
 
 
 def cmd_download(args: argparse.Namespace) -> None:
+    modes = [
+        flag
+        for flag, enabled in (
+            ("--video", args.video),
+            ("--audio", args.audio),
+            ("--images", args.images),
+            ("--both", getattr(args, "both", False)),
+        )
+        if enabled
+    ]
+    if len(modes) > 1:
+        sys.exit(f"Choose only one of {', '.join(modes)}.")
     payload = store.load(getattr(args, "username", None))
     username = getattr(args, "username", None)
     if not username and payload:
@@ -320,22 +395,72 @@ def cmd_download(args: argparse.Namespace) -> None:
         if match:
             username = match.group(1)
 
+    account = username or "unfiled"
+    if not getattr(args, "force", False):
+        wanted = "images" if args.images else ("audio" if args.audio else "video")
+        keep: list[str] = []
+        repeat: list[str] = []
+        for url in urls:
+            code = downloader.shortcode_from_url(url) or ""
+            mode = wanted
+            if not args.images and not args.audio and "/p/" in url:
+                mode = "images"
+            if code and history.has(account, code, mode):
+                repeat.append(url)
+            else:
+                keep.append(url)
+        if repeat:
+            print(f"{len(repeat)} of {len(urls)} item(s) are already in the history.")
+            answer = "n"
+            if sys.stdin.isatty():
+                try:
+                    answer = input("Download them again? [y/N] ").strip().lower()
+                except (EOFError, KeyboardInterrupt):
+                    answer = "n"
+            if answer in ("y", "yes"):
+                keep.extend(repeat)
+            else:
+                print("Keeping the downloaded copies; nothing was fetched again.")
+        urls = keep
+        if not urls:
+            print("Everything in that selection is already downloaded.")
+            return
+
     out_dir = (
         Path(args.output).expanduser()
         if args.output
-        else browser.account_download_dir(username or "unfiled", audio=args.audio)
+        else browser.account_download_dir(
+            username or "unfiled",
+            audio=args.audio,
+            images=args.images,
+        )
     )
     cookie = browser.COOKIE_FILE if browser.COOKIE_FILE.exists() else None
     if cookie is None:
         print("No exported cookies found; trying without a session (public reels often work).")
 
-    failures = download_many(urls, out_dir, cookie, audio=args.audio)
+    failures = download_many(
+        urls,
+        out_dir,
+        cookie,
+        audio=args.audio,
+        images=args.images,
+        video=args.video,
+        both=getattr(args, "both", False),
+        account=account,
+    )
     if failures:
         print(
             f"\n{failures}/{len(urls)} download(s) failed. "
             "If Instagram asked for login, run `sugar login`."
         )
         sys.exit(1)
+    if getattr(args, "both", False):
+        print(
+            f"\nDone. Videos in {out_dir} and photos in {out_dir.parent / 'images'}"
+        )
+    elif args.images:
+        print(f"\nDone. Photos saved to {out_dir}")
 
 
 def download_many(
@@ -344,17 +469,83 @@ def download_many(
     cookie: Path | None,
     *,
     audio: bool = False,
+    images: bool = False,
+    video: bool = False,
+    both: bool = False,
+    account: str | None = None,
 ) -> int:
     failures = 0
     for url in urls:
         print(f"\nDownloading {url}")
+        is_post = "/p/" in url
+        if images:
+            wants_images = True
+        elif audio:
+            wants_images = False
+        elif both:
+            # Both: reels save their video, posts save their photos, in one run.
+            wants_images = is_post
+        else:
+            # A photo post has no video stream, so it always saves its photos,
+            # even when --video was asked for.
+            wants_images = is_post
+        if video and is_post:
+            print("  note: photo post, saving its photos instead of a video")
+        target_dir = out_dir.parent / "images" if wants_images and not images else out_dir
+        saved: list[Path] = []
         try:
-            path = downloader.download(url, out_dir, cookie, audio=audio)
-            print(f"  saved to {path}")
+            if wants_images:
+                target_dir.mkdir(parents=True, exist_ok=True)
+                paths = downloader.download_images(url, target_dir, cookie)
+                for path in paths:
+                    print(f"  saved to {path}")
+                saved = [Path(str(path)) for path in paths]
+            else:
+                path = downloader.download(url, out_dir, cookie, audio=audio)
+                print(f"  saved to {path}")
+                saved = [Path(str(path))]
         except downloader.DownloadFailed as exc:
             failures += 1
             print(f"  failed: {exc}")
+        if saved:
+            code = downloader.shortcode_from_url(url) or ""
+            history.add(
+                account or "unfiled",
+                {
+                    "shortcode": code,
+                    "kind": collect.KIND_POST if is_post else collect.KIND_REEL,
+                    "url": url,
+                },
+                saved,
+                mode="images" if wants_images else ("audio" if audio else "video"),
+            )
     return failures
+
+
+def cmd_history(args: argparse.Namespace) -> None:
+    payload = store.load(getattr(args, "username", None))
+    account = getattr(args, "username", None) or (payload or {}).get("username") or "unfiled"
+    if args.clear:
+        removed = history.clear(account)
+        print(f"Cleared {removed} history entr(y/ies) for @{account}.")
+        return
+    if args.forget:
+        removed = history.forget(account, args.forget)
+        print(f"Forgot {removed} entr(y/ies) for {args.forget}.")
+        return
+    items = history.load(account)
+    if not items:
+        print(f"No downloads recorded yet for @{account}.")
+        return
+    print(f"@{account} - {len(items)} remembered download(s), newest first\n")
+    for item in items:
+        when = str(item.get("at") or "").replace("T", " ")[:16]
+        kind = "post" if item.get("kind") == collect.KIND_POST else "reel"
+        count = item.get("count") or len(item.get("files") or [])
+        print(
+            f"  {when}  {kind:>4}  {item.get('mode', 'video'):<6}  "
+            f"{count:>2} file(s)  {item.get('shortcode')}  {item.get('url')}"
+        )
 
 
 def select(selection: str, reels: list[dict]) -> list[str]:

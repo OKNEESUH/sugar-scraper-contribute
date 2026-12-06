@@ -1,452 +1,395 @@
 # Sugar Scraper
 
-Small, local automation for one public Instagram profile:
+> **Built on [`lem0nbleach/sugar-scraper`](https://github.com/lem0nbleach/sugar-scraper).**
+> The original concept, the collector, the Firefox-session import, the archive format and
+> most of this README come from [@lem0nbleach](https://github.com/lem0nbleach). This
+> repository is an independent continuation: same skeleton, more of the profile — posts as
+> well as reels, photos as well as video, one window instead of a command line.
+> Not affiliated with, nor endorsed by, the original author.
 
-1. **Collect** every reel link, ordered by post date, newest first.
-2. **Download** any collected link to an `.mp4` in one command.
+[![Python](https://img.shields.io/badge/python-3.10%2B-3776AB?logo=python&logoColor=white)](https://www.python.org/)
+[![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux-4B5563)](#install)
+[![License: MIT](https://img.shields.io/badge/license-MIT-FB7299)](LICENSE)
+[![Changelog](https://img.shields.io/badge/changelog-0.2.12-FB7299)](CHANGELOG.md)
 
-Default target: `https://www.instagram.com/angelina.zhq`. In the GUI, click the handle at
-the top left, type any other handle (or paste a profile URL), and press Enter or **Load**.
-On the CLI, pass `-u <username>` or change `DEFAULT_USERNAME` in `sugarscraper/cli.py`.
+A small, local machine for one Instagram profile's media: it walks the profile, remembers
+what it saw, and leaves the files where you can find them.
+
+For one handle:
+
+1. **Collect** every reel link and, with `--posts`, the profile's regular posts (`/p/`) —
+   ordered by post date, newest first, deduplicated by shortcode.
+2. **Preview** them as compressed covers: 48×72 in the list, 260×400 in the side pane.
+3. **Download** what you pick — `.mp4` video, `.mp3` audio, or every photo of a post
+   (including every carousel slide) — into `downloads/<handle>/video|audio|images`.
+
+Default target: `angelina.zhq`. Type any other handle into the
+**ACCOUNT** field (or paste a profile URL) and press Enter or **Load**.
+
+| Light theme | Dark theme |
+| --- | --- |
+| ![Main window, light](docs/window-light.png) | ![Main window, dark](docs/window-dark.png) |
+
+![Posting calendar](docs/calendar.png)
+
+---
 
 ## Read this first
 
 - Instagram's Terms of Use prohibit automated scraping. This also applies to public
-  profiles. Only run this against an account you own or have explicit permission
-  from, and do not re-publish other people's videos.
-- The saved browser profile and cookie file contain full account credentials.
-  Keep `~/.sugar-scraper/` private and never commit it.
+  profiles. Only run this against an account you own or have explicit permission for, and
+  do not re-publish other people's media.
+- `~/.sugar-scraper/` stores a real browser profile and cookie jar. Treat it like a
+  password: keep it private, never commit it, never zip it into a release.
+- The tool never asks for your Instagram password. It reads the `instagram.com` cookies
+  your own Firefox already has, and only those.
+
+## What this fork changes
+
+| | Upstream | This fork |
+| --- | --- | --- |
+| Collection | `/reel/` links | reels **and** `--posts` (`/p/` photo posts, carousels) |
+| Download formats | video, audio | video, audio, **images** (all carousel slides), **`--both`** |
+| Lists | one table | **two tabs** — `Videos` and `Posts` — over one archive |
+| Theme | dark only | **light / dark**, remembered in `~/.sugar-scraper/ui.json` |
+| UI | sharp edges | rounded pills, softer cards, quieter palette (`#FB7299` accent) |
+| Installer | — | reuses an existing Python 3.12 instead of a no-op bootstrapper, and falls back to a mirror when python.org is unreachable |
+
+Everything else — the collector, shortcode timestamp decoding, the Firefox cookie import,
+the archive layout, the shared feed and the updating machinery — is the original author's
+work. See [Credits](#credits).
 
 ## Requirements
 
-- [Nix](https://nixos.org/) with flakes enabled (this repo ships a `flake.nix`)
-- [direnv](https://direnv.net/) (optional but recommended)
-- Firefox, logged in to Instagram (for the session import)
+- **Python 3.10+** (the Windows installer brings its own 3.12; on Linux/Nix it comes from
+  the flake).
+- **Firefox**, logged in to Instagram, for the session import — or use the GUI's **Login**
+  button once.
+- Internet on first run: the installer downloads Python and the Python packages, and
+  covers are fetched to your machine, not shipped in the repo.
 
-Everything else - Python, Playwright (with a Firefox build) and yt-dlp - comes from
-the Nix dev shell. Nothing is installed globally and no virtualenv is needed.
+## Install
 
-## Install (Linux / Nix)
+### Windows installer (recommended)
+
+1. Grab `sugarScraper-Setup.exe` from the latest release, or build it yourself:
+
+   ```powershell
+   installer\build-installer.bat
+   ```
+
+2. Run it from a **local** folder (Downloads, Desktop). Running it straight out of a
+   OneDrive-synced folder can fail with
+   `Setup was unable to create the directory ...\Temp\is-XXXX.tmp. Error 5: 拒绝访问` —
+   that is the sync client, not the installer.
+
+The installer is per-user (no UAC), creates Start Menu + desktop shortcuts, downloads
+Python 3.12 and the packages, and registers an uninstaller. It is not code-signed, so
+SmartScreen may ask: **More info → Run anyway**.
+
+Uninstalling keeps `downloads\` and `%USERPROFILE%\.sugar-scraper`. Re-running the
+installer is an upgrade, not a second copy.
+
+### Portable zip (Windows)
+
+1. Install **Python 3.10+** from <https://www.python.org/downloads/windows/> and tick
+   *Add python.exe to PATH*.
+2. Unzip the project folder.
+3. Double-click **`install.bat`** once — it creates `.venv`, installs the packages and
+   downloads Playwright's Firefox build.
+4. Log in to Instagram in Firefox (your password manager works), or use the GUI's
+   **Login** button.
+5. Double-click **`sugar-gui.bat`**.
+
+### Linux / Nix
 
 ```bash
-direnv allow          # loads the flake dev shell in this directory
+direnv allow          # or: nix develop
+sugar-gui             # the same UI
+sugar sync            # the CLI
 ```
 
-That is one-time per checkout. Every shell in the repo then gets `python`, `playwright`,
-`yt-dlp`, and a `sugar` wrapper. On NixOS, flakes need to be enabled:
+On NixOS, flakes must be enabled: `nix.settings.experimental-features = [ "nix-command" "flakes" ];`
 
-```nix
-nix.settings.experimental-features = [ "nix-command" "flakes" ];
-```
-
-Without direnv, the same environment is available with `nix develop`.
-
-<details>
-<summary>Without Nix</summary>
+### From source (any OS)
 
 ```bash
 python -m venv .venv
-. .venv/bin/activate
+. .venv/bin/activate            # Windows: .venv\Scripts\activate
 pip install -e .
-playwright install firefox chromium
+playwright install firefox
+sugar-gui
 ```
 
-</details>
+## First run
 
-## Use
+1. **ACCOUNT** — the handle is pre-filled; type another one, or paste a profile URL, then
+   press Enter or **Load**. Saved archives per handle are kept apart.
+2. **Sync** — walks the profile newest-first and stops at the first link already stored,
+   so it only adds new ones. Tick **Also collect posts** to include `/p/` posts; the scan
+   then keeps scrolling through known reels instead of stopping early.
+3. **Tabs** — `Videos · N` and `Posts · M` are two views over the same archive. Checkboxes,
+   search, sorting and the preview all follow the tab you are on.
+4. **Download only** — one radio group picks the format, and the single primary button
+   follows it:
+
+   | Radio | Button | What happens |
+   | --- | --- | --- |
+   | **Video** | `Download video (N)` | reels save `.mp4`; photo posts still save their photos |
+   | **Images** | `Download images (N)` | every photo of every selected item, all carousel slides |
+   | **Both** | `Download video + images (N)` | reels → video, posts → photos, in one run |
+   | **Audio** | `Download audio (N)` | `.mp3` only |
+
+   Files land in `downloads/<handle>/video`, `/audio`, `/images`. A post is never sent to
+   yt-dlp as a video: it has no video formats, so its photos are saved instead.
+5. **Select videos / Select images** mark only that kind of row (and jump to its tab);
+   **Clear selection** empties both.
+6. **Calendar** opens a month-by-month view of when things were posted — hover a day for
+   the count, click a day to filter the list to it.
+7. **Fetch all covers** backfills previews for the bundled 556-link archive; it is
+   resumable and skips covers that already exist.
+8. **Dark theme / Light theme** swaps the palette in place in about 55 ms; the choice is stored in
+   `~/.sugar-scraper/ui.json`.
+
+Keyboard and mouse: **Space** toggles the checkbox on the focused row, **Ctrl+C** copies
+the selected links, **double-click** opens the post, right-click gives
+copy / download video / download audio / download images / open.
+
+## CLI
+
+The `sugar` command is a thin wrapper around `python -m sugarscraper`; both forms work.
+
+| Command | What it does |
+| --- | --- |
+| `sugar login [--browser firefox\|chromium] [--force]` | Import the Firefox session, or log in inside the automation browser |
+| `sugar scrape` | Collect every reel link (and posts with `--posts`), newest first |
+| `sugar sync [-n N] [--posts]` | Login, then collect only new links until a stored one is reached |
+| `sugar run [-n N] [--posts] [-o DIR]` | Same as `sync`, then download only the new links |
+| `sugar list [-u HANDLE] [-n N]` | Print the stored links |
+| `sugar history [-u HANDLE] [--forget SHORTCODE] [--clear]` | Show what has already been downloaded |
+| `sugar download [SELECTION] [--force]` | Download saved items (`--force` skips the “already downloaded” question) |
+
+`scrape`, `sync` and `run` share these options: `-u/--username`, `--browser`,
+`--headless`, `--max-scrolls` (default 600), `--posts`, `--debug`.
 
 ```bash
-# One command: login -> scrape new reels -> download them.
+# One command: login -> scrape new links -> download them.
 sugar run
 
-# One command: login -> scrape new reels only.
-sugar sync
+# Reels only, five at most.
+sugar sync -n 5
 
-# Optional cap on new reels.
-sugar run -n 5
-sugar sync -n 20
+# Include regular posts (photo posts and carousels) as well as reels.
+sugar sync --posts
 
-# Step by step.
-sugar login               # reuse the Instagram login from Firefox
-sugar scrape              # collect every reel link, newest first
-sugar list
+# If yt-dlp is handed an empty reply, the post is opened in a real browser and read from the page's own JSON (`PolarisPostRootQuery`) instead — that still carries the video and every carousel photo while the private API is rate limited.
+# Download modes are mutually exclusive; each writes to its own folder.
+sugar download 1 --video        # mp4 only          -> video/
+sugar download 1 --images       # photos only       -> images/
+sugar download 1 --audio        # mp3 only          -> audio/
+sugar download all --both       # reel videos + post photos in one run
 
-# Download.
-sugar download            # interactive picker
-sugar download 1          # newest
-sugar download 1-5        # five most recent
-sugar download all        # everything
-sugar download 1 --audio  # audio only (mp3)
+# Any selection form works: 1, 1-5, all, or a full post URL.
 sugar download https://www.instagram.com/angelina.zhq/reel/DgdAa94Rnv5/
-```
 
-Any handle works on the CLI too. Each account is archived separately under
-`data/<username>/`, so switching handles never mixes or overwrites another account:
-
-```bash
+# Any handle works; archives never mix.
 sugar scrape -u some.friend
 sugar list -u some.friend
 sugar download -u some.friend 1
 ```
 
-The app still opens on `angelina.zhq` by default; type a different handle to view or sync
-it. In the GUI, typing a handle and pressing Enter (or **Load**) shows that account's
-saved reels, and **Sync new reels** pulls them.
+With no format flag, a reel saves as video and a `/p/` post saves as photos.
+Asking for two formats at once is refused: `Choose only one of --video, --images.`
 
-`sugar scrape --headless` runs the collector without a window. Headful is more reliable
-when Instagram throws a challenge.
+## Download history
 
-The `sugar` command is a thin wrapper around `python -m sugarscraper`, so both forms work.
+Sugar Scraper remembers what it has already saved, so a second pass over the same profile
+does not download the same reel twice. The record lives in
+`~/.sugar-scraper/data/history.json` and is written when a download finishes — it is built
+from the app's own links, never by listing the downloads folder.
 
-`sugar login` reads the `instagram.com` cookies from your Firefox profile and passes
-them to the automation browser, so your password manager and normal Firefox login keep
-working. If Firefox has no Instagram session, `sugar login` falls back to opening a
-window in Playwright's Firefox build; `sugar login --force` does that directly. Pass
-`--browser chromium` to `login` or `scrape` to drive Chromium instead.
+- Rows that are already in the history show a `✓` in front of the date and are dimmed.
+- **Select videos** / **Select images** still select everything. When you press the download
+  button, a dialog says how many of the picked items were saved before and asks whether to
+  fetch them again — **Yes** re-downloads them, **No** cancels and touches nothing.
+- **History** (top bar) opens the list with a **cover thumbnail on every row**: download again,
+  open the file or its folder, or forget an entry.
+- A download runs in the background: the window stays usable, **Open downloads** works while it
+  runs, and the ACTIVITY strip grows a progress bar that names the item being fetched
+  (`Downloading 3 / 12 · DgdAa94Rnv5 · 64%`).
+- The CLI asks the same question (`Download them again? [y/N]`); `--force` skips the question.
+  `sugar history` prints the list, `--forget` / `--clear` prune it.
 
-`sugar run` and `sugar sync` fold login and scrape into one step. They walk the reels
-newest-first and stop as soon as they reach a shortcode already in the archive, so they
-only fetch new links. `-n/--count` is an optional cap. `run` downloads only those new
-links; if there are none, it says so and stops. `sugar scrape` still replaces the whole
-list.
+![Download history window](docs/history.png)
+
+## How the ordering works
+
+The collector opens the profile in a logged-in browser, scrolls until the grid stops
+growing, and records the shortcode of every link as it appears — `/reel/` links always,
+`/p/` links when posts are included. Instagram's own XHR/fetch responses are parsed
+alongside, which gives each shortcode an upload timestamp. The list is sorted by timestamp
+descending.
+
+Sorting by timestamp rather than screen position matters because **pinned posts** stay at
+the top of the grid regardless of age. If a timestamp is missing, the link falls back to
+grid order and lands after the dated entries.
+
+Instagram does not always include `taken_at`. When it is missing the timestamp is derived
+from the shortcode: shortcodes are base64-encoded media IDs whose upper bits are the
+upload time. Those dates are marked with `~` and stored with `"estimated": true`. The
+derived values are monotonic with upload order, so newest-first stays correct.
+
+Every save deduplicates by shortcode. `sync` uses that same key as a stopping rule:
+because the grid is newest-first, reaching a stored link means the older ones are already
+in the archive. With **Also collect posts** that stopping rule is disabled, because posts
+are interleaved with reels in one timeline — the scan goes on, then known reels are
+filtered out of the result.
+
+## Posts and images
+
+Instagram labels reels with `product_type: "clips"` and everything else (`feed`,
+`carousel_container`) is a regular post. Only reels are collected by default; `--posts` /
+**Also collect posts** widens the net to `/p/` links, which is where photo posts and
+carousels live.
+
+Downloading images never goes through yt-dlp's video path — an image post has no video
+formats, and yt-dlp correctly reports `There is no video in this post`. Instead:
+
+1. If the post is a carousel that yt-dlp can describe, its per-slide metadata is used.
+2. Otherwise the post is opened in a real browser and the **widest** candidate in each
+   `image_versions2` set wins, with `display_url` and finally `og:image` as fallbacks.
+
+Photos are written as `<shortcode>.jpg` (single) or `<shortcode>_01.jpg`, `_02`, …
+(carousel), deduplicated by content hash and size-capped at 24 MB per file.
 
 ## Previews
 
-Cover images are deliberately not committed to the repo. For every reel, synced or
-bundled, the GUI first asks Instagram's oEmbed endpoint for a 640 px thumbnail. If
-that fails, it uses the image URL captured during sync; for older links without one,
-it falls back to yt-dlp's thumbnail-only mode:
+Covers are never committed to the repo. For each reel or post the GUI asks Instagram's
+oEmbed endpoint for a 640 px thumbnail; if that fails it uses the URL captured during sync,
+and for older links without one it falls back to yt-dlp's thumbnail-only mode.
 
-```bash
-yt-dlp --skip-download --write-thumbnail <reel-url>
-```
-
-Every cover is re-encoded with Pillow into a 48x72 list thumbnail and a preview capped
-at 260x400, using JPEG quality 72 and 64 respectively. A typical preview is roughly
-8-15 KB, so the full 556-reel archive is roughly 5-8 MB. Older previews are
-recompressed once on startup after this change. They are stored under
-`~/.sugar-scraper/thumbnails/`; the archive itself never contains image files.
-
-The GUI loads the selected reel's preview automatically, preloads the first visible
-screenful, and queues more as you scroll. Failed covers go into a 6-hour backoff so a
-bad request is not retried on every launch. Use **Fetch previews** when you want to
-force a full backfill of the bundled 556-reel archive; it is resumable, so covers that
-already exist are skipped.
+Every cover is re-encoded with Pillow into a 48×72 list thumbnail and a preview capped at
+260×400, JPEG quality 72 and 64. A typical preview is 8–15 KB, so the 556-link archive is
+roughly 5–8 MB of cache. Previews live under `~/.sugar-scraper/thumbnails/`; the archive
+itself never contains image files. Failures go into a 6-hour backoff.
 
 ## Shared feed (optional)
 
-Friends can share one archive automatically. Sharing is on by default for
-**`angelina.zhq` only**; every other handle stays local. For that account, **every
-sync** first pulls the shared list and merges it into the local archive, then pushes the
-local archive back so the feed stays the union of everyone's finds. Dedupe is by
-shortcode, ordering stays newest-first, and an estimated date is replaced once an exact
-one appears.
+Friends can share one archive automatically. Sharing is on for `angelina.zhq` only; other
+handles stay local. For that account each sync first pulls the shared list and merges it by
+shortcode, then pushes the local archive back. GitHub is the storage, but anonymous writes
+are refused, so a small Cloudflare Worker holds the token — see
+[`worker/README.md`](worker/README.md).
 
-GitHub is the storage, but GitHub refuses anonymous writes, and shipping a token in the
-app would hand it to everyone. So a small Cloudflare Worker holds the token instead:
+- Override the endpoint with `SUGARSCRAPER_FEED_URL` or
+  `~/.sugar-scraper/remote.json` (`{"feed_url": "...", "key": "..."}`).
+- `SUGARSCRAPER_NO_REMOTE=1` disables sharing on a machine.
+- Pulls and publishes are best-effort: if the Worker is down, sync still works.
 
-```mermaid
-flowchart TD
-    A[Friend clicks Sync] --> B[GET Worker feed] --> C[Merge by shortcode into local archive]
-    C --> D[Scrape Instagram for new reels]
-    D --> E[POST local archive to Worker]
-    E --> F[Worker validates + merges + commits feeds/username.json]
-    F --> G[Other clients pull on their next sync]
-```
+## Updating
 
-- Worker setup and deployment (to run your own): [`worker/README.md`](worker/README.md).
-- The app ships pointing at `https://sugar-feed.fishstall.net`; override it with
-  `SUGARSCRAPER_FEED_URL` or `~/.sugar-scraper/remote.json`
-  (`{"feed_url": "...", "key": "..."}`).
-- Set `SUGARSCRAPER_NO_REMOTE=1` to disable sharing on a machine.
-- Only `angelina.zhq` is shared. To share a different handle, add it to `SHARED_ACCOUNTS`
-  in `sugarscraper/remote.py` and `SHARED_USERS` in `worker/wrangler.toml`, then
-  redeploy the Worker.
-- Pulls and publishes are best-effort: if the Worker is down, sync still works and the
-  log says `Shared feed skipped` / `Share skipped`.
-- Feeds are per-account (`feeds/<username>.json`) and public, since the repo is public.
+The installed Windows app only talks to GitHub when you press **Check for updates**. Nothing is
+checked on launch and nothing installs by itself. If a newer release exists the dialog offers to
+download and install it; **No** keeps the version you have and the button returns to
+*Check for updates*, so you can update another day (or never). Accepting downloads the installer,
+runs it silently, and reopens the app. From v0.1.13 on the helper waits for the app to exit and
+verifies the new version. User data in `%USERPROFILE%\.sugar-scraper\` and `downloads\` is
+never touched.
 
-## Share with Windows friends
+Releases are read from **this** repository — `sugarscraper/updater.py` names
+`OKNEESUH/Sugar-scraper` and expects an asset called `sugarScraper-Setup.exe` on the latest
+release. To publish one: tag `vX.Y.Z`, then attach the built `sugarScraper-Setup.exe`.
 
-### Standard installer (recommended)
-
-The `installer/` folder builds a normal Windows setup wizard with Start Menu and
-optional desktop shortcuts, Windows Search integration and an uninstaller:
-
-1. On a Windows machine, install **Inno Setup 6.3+** from
-   <https://jrsoftware.org/isdl.php>.
-2. Double-click `installer\build-installer.bat`, or run
-   `powershell -ExecutionPolicy Bypass -File installer\build-installer.ps1`.
-3. Distribute `installer\output\sugarScraper-Setup.exe`.
-
-If you do not have a Windows machine, run the **Build Windows installer** workflow from
-the GitHub Actions tab (or push a `v*` tag). The setup exe is uploaded as an artifact.
-
-The installer is per-user (no UAC), creates the shortcuts, and downloads Python 3.12
-from python.org plus the packages and Playwright Firefox during setup, so the target PC
-needs internet.
-Uninstall keeps `downloads\` and `%USERPROFILE%\.sugar-scraper`. The setup is not
-code-signed, so SmartScreen may ask: **More info → Run anyway**.
-
-The Windows app checks GitHub Releases on launch. When a newer release exists, it
-offers a one-click update: it downloads `sugarScraper-Setup.exe`, runs it silently,
-and reopens the app. Starting with v0.1.4, updates reuse the installed Python runtime
-and virtualenv, so they do not redownload Python or Playwright Firefox. User data in
-`%USERPROFILE%\.sugar-scraper\` and `downloads\` is never touched.
-
-Running the installer again is an upgrade, not a second install. The stable `AppId`,
-`UsePreviousAppDir=yes`, and identical shortcut names replace the existing install in
-place. Keep the default directory to avoid leaving an old copy behind. The automatic
-updater closes the app before installing; for a manual upgrade, close the app first if
-Windows reports a file in use.
-
-Automatic updates start with **v0.1.4**. Friends on v0.1.3 or older need one manual
-install of v0.1.4. Builds **v0.1.5 through v0.1.7** use the older update helper and
-should install **v0.1.8** manually once. Builds **v0.1.8 through v0.1.12** could try to
-upgrade while the app was still exiting, which left the app on the old version, so
-install **v0.1.13** manually once. From v0.1.13 on, the helper waits for the app to
-exit, re-runs the environment setup if the package version did not change, verifies the
-new version, and reports a dialog if it could not finish. If an update does not
-finish, check `%TEMP%\sugarScraper-update.log` and the install directory's `setup.log`.
-
-### Portable zip (fallback)
-
-The repo is self-contained apart from Python:
-
-1. Install **Python 3.10+** from <https://www.python.org/downloads/windows/> and tick
-   *Add python.exe to PATH* during setup.
-2. Unzip the project folder.
-3. Double-click **`install.bat`** once. It creates `.venv`, installs the Python packages
-   and downloads Playwright's Firefox build.
-4. Log in either at <https://www.instagram.com> in Firefox (your password manager works)
-   or with the GUI's **Login** button.
-5. Double-click **`sugar-gui.bat`**.
-
-The GUI opens with the bundled archive (`sugarscraper/seed/links.json`, 556 reels):
-
-- **Login** opens Playwright's Firefox for a manual login and waits until the session is
-  saved. Use this if Firefox has no Instagram session.
-- **Sync new reels** walks the reels newest-first, stops at the first shortcode already
-  in the archive, and merges only the new links into
-  `%USERPROFILE%\.sugar-scraper\data\<handle>\links.json`. It also fetches compressed
-  cover images for the new reels. Downloading is a separate step below.
-- **Fetch previews** forces a full backfill of cover images for old or bundled reels.
-  The seed archive intentionally ships without images. Visible rows load automatically
-  in the background, and the selected reel gets its preview as soon as you click it.
-- **Sort** toggles the list between newest-first and oldest-first. It only changes the
-  view; the stored archive and download indexes stay the same.
-- **Select all / Clear** work on the rows currently shown. The checkbox column marks
-  individual reels. **Download checked (N)** saves video; **Download audio** saves just
-  the audio as mp3. Downloads go to `downloads/<handle>/video` and
-  `downloads/<handle>/audio`, so each account has its own folder.
-- **Download selected** saves the checked reels as video; if none are checked, it uses
-  the highlighted row.
-- **Copy** works three ways: the **COPY** cell at the end of any row (one click),
-  right-click → **Copy link** (or **Ctrl+C** for all selected rows), or the **Copy link**
-  button in the preview pane.
-- **Posting calendar** opens a month-by-month view. Each date shows one dot per reel and
-  darker cells for busier days; pick a year from the dropdown, hover for details, or
-  click a date to copy every link posted that day.
-- **Check for updates** checks GitHub Releases; the app also checks automatically on
-  launch and offers to install a newer version.
-- **Open downloads folder** opens `downloads\`.
-
-The right-hand preview pane shows the compressed cover for the selected reel. The
-list shows a 48x72 thumbnail, the posted date, the reel URL, and a COPY cell. Selecting
-a row draws an accent bar on its thumbnail and loads the larger preview. Use the search
-box to filter the archive by URL, shortcode or date. Right-click a row for copy,
-download, and open shortcuts; Ctrl+C copies the selected links. Select all applies to
-the currently shown rows, so search first if you want a subset. The posting calendar is
-a separate window; it follows the active account and updates when you sync.
-
-`install.bat` is idempotent; run it again after updating the folder. Portable copies do
-not auto-update; replace the folder, then run `install.bat` again. If the GUI exits
-immediately, run **`sugar-gui-debug.bat`** to see the traceback.
-
-`sync` and `run` merge into the archive; `sugar scrape` replaces it. The CLI is still
-available as `.venv\Scripts\sugar.exe` (for example `.venv\Scripts\sugar.exe scrape`).
-The first `Sync` needs an Instagram session — log in to Instagram in Firefox or click
-**Login** in the GUI. Downloads of public reels work without a session, but the session
-avoids login walls and gives better quality.
-
-On Linux/Nix, the same UI is available with `sugar-gui` or
-`python -m sugarscraper.gui`.
+Portable copies do not auto-update: replace the folder, then run `install.bat` again.
 
 ## Where things live
 
 | Path | Contents |
 | --- | --- |
 | `~/.sugar-scraper/profiles/firefox/` | Playwright Firefox profile |
-| `~/.sugar-scraper/profiles/chromium/` | Playwright Chromium profile (`--browser chromium`) |
 | `~/.sugar-scraper/cookies.txt` | Netscape cookie jar imported from Firefox, used by yt-dlp |
-| `~/.sugar-scraper/thumbnails/` | compressed JPEG covers, fetched on the user's machine |
+| `~/.sugar-scraper/thumbnails/` | compressed JPEG covers, fetched on your machine |
 | `~/.sugar-scraper/data/<username>/links.json` | per-account newest-first list with timestamps |
-| `~/.sugar-scraper/data/<username>/links.txt` | plain newest-first URL list, one per line |
-| `~/.sugar-scraper/data/<username>/links.csv` | same data as a spreadsheet |
-| `~/.sugar-scraper/data/state.json` | last account used (CLI default) |
+| `~/.sugar-scraper/data/<username>/links.txt` / `.csv` | plain URL list / spreadsheet export |
+| `~/.sugar-scraper/data/state.json` | last account used |
+| `~/.sugar-scraper/ui.json` | `{"theme": "light"}` or `{"theme": "dark"}` |
 | `~/.sugar-scraper/remote.json` | optional shared-feed URL and publish key |
 | `sugarscraper/seed/links.json` | bundled archive used until `angelina.zhq` is first saved |
-| `./downloads/<username>/video/` | downloaded `.mp4` files, one folder per account |
-| `./downloads/<username>/audio/` | downloaded `.mp3` audio, one folder per account |
+| `./downloads/<username>/video/` | downloaded `.mp4` files |
+| `./downloads/<username>/audio/` | downloaded `.mp3` files |
+| `./downloads/<username>/images/` | downloaded post photos |
 
-Override the app directory with `SUGARSCRAPER_HOME` and the download directory with
+Override the app directory with `SUGARSCRAPER_HOME`, the download directory with
 `SUGARSCRAPER_DOWNLOADS`. On the CLI, `-o` overrides the per-account folder.
-
-## How the ordering works
-
-The collector opens the profile's Reels tab in a logged-in browser, scrolls until the
-grid stops growing, and records the shortcode of every `/reel/...` link as it appears.
-Links are accumulated on every scroll step, so a virtualised grid that only keeps the
-last few rows mounted still yields the full list. Instagram's own XHR/fetch responses
-are parsed alongside that, which gives each shortcode an upload timestamp. The list is
-then sorted by timestamp descending.
-
-Sorting by timestamp rather than by on-screen position matters because **pinned reels**
-stay at the top of the grid regardless of age. The timestamps put them back in real
-chronological order. If a timestamp is missing, the link falls back to grid order and
-lands after the dated entries.
-
-Instagram does not always include `taken_at` in the reels timeline responses. When it
-is missing, the collector derives the timestamp from the shortcode itself: Instagram
-shortcodes are base64-encoded media IDs and the upper bits are the upload time. These
-dates are marked with `~` in the table and carry `"estimated": true` in `links.json`.
-The derived values are monotonic with upload order, so the newest-first ordering is
-still correct.
-
-Every save deduplicates by shortcode. Sync uses that same key: because the grid is
-newest-first, reaching a reel that is already stored means the older reels are already
-in the archive, so the sync stops there. If you ever need to rebuild a gapped archive,
-run `sugar scrape` for a full replacement.
-
-## Firefox session import
-
-`sugar` never asks for your Instagram password. On startup it looks for
-`cookies.sqlite` in your Firefox profiles, reads only rows whose host is `instagram.com`,
-and copies them into the Playwright context and into `cookies.txt` for yt-dlp. It
-checks, in order:
-
-- `~/.mozilla/firefox` (normal Linux install)
-- `~/.var/app/org.mozilla.firefox/.mozilla/firefox` (Flatpak)
-- `~/snap/firefox/common/.mozilla/firefox` (Snap)
-- `~/Library/Application Support/Firefox` (macOS)
-- `%APPDATA%\Mozilla\Firefox` (Windows)
-
-Firefox stores cookie values unencrypted in its local profile, so this works even if
-Firefox is running; the tool never touches cookies for other sites. If you would rather
-keep the automation session separate, use `sugar login --force` and log in inside the
-Playwright Firefox window (no extensions are available there).
-
-## Downloading, and why this provider
-
-The downloader is **yt-dlp**, invoked in-process with the Instagram cookies imported
-from your Firefox profile. That means:
-
-- no third-party site receives the link,
-- no per-download fee,
-- the same session that lets you see the reels also lets yt-dlp fetch them.
-
-Other options, in case you want to compare:
-
-| Option | Cost | Your IG login needed | Automated link -> file | Notes |
-| --- | --- | --- | --- | --- |
-| **yt-dlp** (bundled) | free | optional; better with | yes | Actively maintained, handles Instagram's current player, best default. |
-| Instaloader | free | yes | yes, including bulk profile archives | Great for archiving a whole profile, including post metadata. |
-| gallery-dl | free | optional | yes | Another solid CLI downloader with Instagram support. |
-| cobalt (self-hosted) | free | sometimes | yes, JSON API | Open-source downloader service; run it yourself. Public instances often require auth or block Instagram. |
-| RapidAPI "Instagram downloader" vendors | paid per request | no | yes, returns direct media URLs | Convenient but every link goes to a third party, and quality/uptime varies. |
-| ssstik / snapinsta / similar sites | free | no | no, manual | What you are doing now. No stable API, so it cannot be scripted reliably. |
-
-Swapping the downloader is contained to `sugarscraper/download.py`: any service that
-takes a reel URL and returns bytes can replace `yt_dlp` there.
-
-## Zero-install fallback: run it in your browser console
-
-If you already have a logged-in Instagram tab and do not want Python:
-
-1. Open `https://www.instagram.com/angelina.zhq/reels/`.
-2. DevTools -> Console, paste the entire contents of `browser-snippet.js`, press Enter.
-3. Wait for the grid to finish scrolling. The script prints a table and copies the
-   newest-first URL list to your clipboard.
-
-The snippet hooks Instagram's own `fetch`/XHR so it sees the same shortcodes and
-timestamps the Python collector does, and sorts them the same way.
 
 ## Troubleshooting
 
 | Symptom | Fix |
 | --- | --- |
-| "Not logged in" / login page every time | Log in to Instagram in Firefox, then rerun `sugar login`. If Firefox has no session, use `sugar login --force`. |
-| `No Instagram session found in Firefox` | Open Instagram in Firefox and confirm you are logged in. Flatpak, Snap, macOS and Windows profile paths are also scanned. |
-| Firefox import fails while Firefox is running | Close Firefox, rerun `sugar login`, or use `--force`. On Windows the cookie DB can be locked. |
-| Dates show `unknown` or the list is short | Run `sugar scrape --debug`; it prints parsed API responses, unique media, date fields and link counts. Dates marked `~` are estimated from the shortcode; `unknown` means the shortcode could not be decoded. Share those lines if it persists. |
-| Automation browser asks for a password | That is `--force` mode; Firefox extensions are not available in Playwright's build. Log in to Firefox instead and rerun `sugar login`. |
-| `sugar scrape` finds 0 reels | The profile may have no reels, or Instagram changed its markup. Try `browser-snippet.js`; if that also finds none, open the tab manually and confirm reels are visible. |
+| "Not logged in" every time | Log in to Instagram in Firefox, then `sugar login`. Firefox's cookie DB can be locked while it runs — close it, or use `sugar login --force`. |
+| **Also collect posts** finds nothing new | The scan now runs the whole timeline; give it longer (`--max-scrolls 200`) and check the log for `Found N new link(s)`. If the count is 0, the account may genuinely have no `/p/` posts. |
+| Images mode "saved 0 photo(s)" | That post has no photo payload the page exposes (deleted media / age-gated). Try the post URL directly with `--images`; if it still fails, the post needs a fresh session. |
+| `There is no video in this post` | Expected for photo posts: they have no video formats. The GUI routes them to images automatically; on the CLI use `--images` or `--both`. |
+| Dates show `unknown` or the list is short | `sugar scrape --debug` prints the parsed responses, date fields and counts. `~` marks estimates derived from the shortcode. |
+| `sugar scrape` finds 0 reels | The profile may have no reels, or Instagram changed its markup. Try `browser-snippet.js`; if that finds none either, open the tab manually. |
 | Download says login required | Session expired. Re-run `sugar login`; `cookies.txt` is rewritten on every browser run. |
-| Browser profile is locked | Another `sugar` command is still running. Close it (or the leftover browser window) and retry. |
-| `Executable doesn't exist` from Playwright | Run `direnv allow` (or `nix develop`) so `PLAYWRIGHT_BROWSERS_PATH` is set. For pip installs, run `playwright install`. |
-| `direnv` refuses the shell | Enable flakes (see Install), then `direnv allow` again. |
-| Rate limited / empty pages while scrolling | Wait a while and retry with fewer scrolls (`--max-scrolls 50`). |
-
-### Diagnosing a stuck update
-
-If **Update to vX** downloads and "restarts" but the app comes back on the old
-version, run the diagnostics collector and send the report. It works on any installed
-version, including old ones whose updater is broken:
-
-1. **Start Menu → `Sugar Scraper update diagnostics`** (v0.1.18+), or
-2. download and double-click
-   [`tools/debug-update.bat`](https://raw.githubusercontent.com/lem0nbleach/sugar-scraper/main/tools/debug-update.bat),
-   or run `tools\debug-update.bat` from the project folder.
-
-The collector writes `sugarScraper-update-report.txt` to the Desktop and opens it. It
-gathers the installed module and dist versions, the app source version, the setup
-markers, the latest GitHub release, and every relevant log:
-`sugarScraper-update-launch.log` (did Python start the helper),
-`sugarScraper-update.log` (helper steps), `setup.log` (pip/playwright transcript), the
-newest Inno `Setup Log*.txt`, and the newest generated helper script. It contains no
-passwords or cookies.
-
-Power users can skip the batch and run:
-
-```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File tools\debug-update.ps1
-```
+| `Executable doesn't exist` from Playwright | Run `direnv allow` (or `nix develop`) so `PLAYWRIGHT_BROWSERS_PATH` is set; for pip installs run `playwright install firefox`. |
+| Installer exits instantly, no log | You ran it from a OneDrive-synced path. Copy it to `Downloads` and run it there. |
+| App starts, then the launcher cannot find Python | The install directory was deleted or moved after setup. Re-run the installer into a stable path such as `%LOCALAPPDATA%\Programs\sugarScraper`. |
 
 ## Project layout
 
 ```
-sugarScraper/
-├── .github/workflows/windows-installer.yml
+sugar-scraper/
 ├── sugarscraper/
 │   ├── browser.py      # Playwright profiles + cookie export
 │   ├── firefox.py      # reads cookies.sqlite from your real Firefox
-│   ├── collect.py      # scrolling, response capture, date ordering
-│   ├── download.py     # yt-dlp video wrapper
+│   ├── collect.py      # scrolling, response capture, reels + posts, date ordering
+│   ├── download.py     # yt-dlp video/audio wrapper + image downloader
 │   ├── thumbs.py       # cover-only fetch + JPEG compression
 │   ├── store.py        # JSON / CSV / TXT output + bundled seed fallback
+│   ├── history.py      # what was already downloaded, per account
 │   ├── remote.py       # shared feed pull/publish + sanitizing
 │   ├── updater.py      # GitHub release check + silent installer handoff
-│   ├── gui.py          # Tkinter desktop UI
-├── worker/             # Cloudflare Worker that merges feeds into GitHub
-├── tools/              # Windows update diagnostics (debug-update.bat/.ps1)
-│   ├── assets/sugarScraper.ico
-│   ├── cli.py          # sugar login | scrape | sync | run | list | download
+│   ├── gui.py          # Tkinter desktop UI (light/dark, tabs, calendar)
 │   └── seed/links.json # shipped scraped archive
+├── worker/             # Cloudflare Worker that merges feeds into GitHub
+├── installer/          # Inno Setup wizard + hidden Python/PyPI/browser setup
+├── tools/              # Windows update diagnostics
+├── docs/               # screenshots used by this README
+├── tests/              # offline unit tests (unittest, no network)
+├── .github/            # CI matrix, installer workflow, issue templates
 ├── browser-snippet.js  # no-install console version
-├── bin/sugar           # wrapper for `python -m sugarscraper`
-├── bin/sugar-gui       # wrapper for `python -m sugarscraper.gui`
-├── install.bat         # Windows portable first-run setup
-├── sugar-gui.bat       # Windows portable GUI launcher
-├── sugar-gui-debug.bat # Windows portable GUI launcher with a console
-├── installer/
-│   ├── sugarScraper.iss     # Inno Setup wizard
-│   ├── setup-env.ps1        # hidden Python/package/browser setup
-│   ├── build-installer.ps1  # compiles the setup exe
-│   ├── build-installer.bat  # double-click wrapper
-│   └── assets/sugarScraper.ico
-├── flake.nix           # Python + Playwright + Firefox/Chromium + yt-dlp
-├── .envrc              # `use flake`
-├── .gitattributes      # CRLF for .bat/.ps1/.iss
-├── pyproject.toml
-└── requirements.txt
+├── CHANGELOG.md
+├── CONTRIBUTING.md
+├── CODE_OF_CONDUCT.md
+├── .editorconfig
+├── LICENSE             # MIT, for the changes in this fork
+├── NOTICE
+├── SECURITY.md
+└── README.zh-CN.md     # 中文说明
 ```
+
+## Credits
+
+| | |
+| --- | --- |
+| **Original project** | [`lem0nbleach/sugar-scraper`](https://github.com/lem0nbleach) — collector, response parsing, shortcode timestamp decoding, Firefox cookie import, archive layout, shared feed, Inno Setup scaffolding, and the README this one is modelled on. |
+| **This fork** | post (`/p/`) collection, photo downloads, `--video` / `--audio` / `--images` / `--both`, Videos/Posts tabs, light & dark themes, posting calendar, rounder UI, installer fixes (reuse an existing Python 3.12, mirror fallback when python.org is blocked). |
+
+If you use this project, please credit the original author too — see [NOTICE](NOTICE).
+
+## License
+
+Everything added in this fork is **MIT licensed** — see [LICENSE](LICENSE). That covers the
+post collector, the photo downloader, the tabbed UI, the themes, the calendar, the download
+history, the installer fixes and this documentation.
+
+The original project (`lem0nbleach/sugar-scraper`) ships **no license file**, which means
+those parts remain all rights reserved by their author; nothing here grants you rights to
+redistribute the upstream code on its own. [NOTICE](NOTICE) spells out the split. If the
+upstream author later adds a license, their license governs the parts they wrote.
+
+---
+
+[中文说明](README.zh-CN.md) · [Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) · [Code of conduct](CODE_OF_CONDUCT.md) · [Security](SECURITY.md)
